@@ -1,0 +1,89 @@
+#pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <thread>
+#include <iostream>
+#include <vector>
+#include <string>
+#include <string_view>
+#include <cstdint>
+#include <map>
+#include <stdexcept>
+#include <functional>
+#include "Addresses.h"
+#include "SDK/SDK.hpp"
+using namespace SDK;
+#include "Minhook.h"
+
+//#skiddin
+
+static void Hook(uint64_t Address, void* Detour, void** OG)
+{
+    MH_CreateHook(reinterpret_cast<LPVOID>(Address), Detour, OG);
+    MH_EnableHook(reinterpret_cast<LPVOID>(Address));
+}
+
+static bool (*InitListen)(void*, void*, FURL&, bool, FString&) = decltype(InitListen)(ImageBase + 0x3B27284);
+static void (*SetWorld)(void*, void*) = decltype(SetWorld)(ImageBase + 0x11B826C);
+static bool (*InitHost)(UObject* Beacon) = decltype(InitHost)(ImageBase + 0x3b26ed8);
+static void (*PauseBeaconRequests)(UObject* Beacon, bool bPause) = decltype(PauseBeaconRequests)(ImageBase + 0x50a55e0);
+static inline FQuat FRotToQuat(FRotator Rotation) {
+    FQuat Quat;
+    const float DEG_TO_RAD = 3.14159f / 180.0f;
+    const float DIVIDE_BY_2 = DEG_TO_RAD / 2.0f;
+
+    float SP = sin(Rotation.Pitch * DIVIDE_BY_2);
+    float CP = cos(Rotation.Pitch * DIVIDE_BY_2);
+    float SY = sin(Rotation.Yaw * DIVIDE_BY_2);
+    float CY = cos(Rotation.Yaw * DIVIDE_BY_2);
+    float SR = sin(Rotation.Roll * DIVIDE_BY_2);
+    float CR = cos(Rotation.Roll * DIVIDE_BY_2);
+
+    Quat.X = CR * SP * SY - SR * CP * CY;
+    Quat.Y = -CR * SP * CY - SR * CP * SY;
+    Quat.Z = CR * CP * SY - SR * SP * CY;
+    Quat.W = CR * CP * CY + SR * SP * SY;
+
+    return Quat;
+}
+
+template<typename T>
+inline T* SpawnActor(FVector Loc, FRotator Rot = FRotator(), AActor* Owner = nullptr, SDK::UClass* Class = T::StaticClass(), ESpawnActorCollisionHandlingMethod Handle = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn)
+{
+    FTransform Transform{};
+    Transform.Scale3D = FVector{ 1,1,1 };
+    Transform.Translation = Loc;
+    Transform.Rotation = FRotToQuat(Rot);
+
+    return (T*)UGameplayStatics::FinishSpawningActor(UGameplayStatics::BeginDeferredActorSpawnFromClass(UWorld::GetWorld(), Class, Transform, Handle, Owner), Transform);
+}
+
+template<typename T>
+inline T* Cast(UObject* Object)
+{
+    if (!Object || !Object->IsA(T::StaticClass()))
+        return nullptr;
+    return (T*)Object;
+}
+
+template <typename T>
+static inline T* StaticFindObject(std::wstring ObjectName)
+{
+    static void* (*StaticFindObjectOG)(UClass*, UObject*, const wchar_t*, bool) = decltype(StaticFindObjectOG)(ImageBase + 0xd13c3c);
+    return (T*)StaticFindObjectOG(T::StaticClass(), nullptr, ObjectName.c_str(), false);
+}
+
+template<typename T = UObject>
+static inline T* StaticLoadObject(const std::string& Name)
+{
+    static void* (*StaticLoadObjectOG)(UClass*, UObject*, const TCHAR*, const TCHAR*, uint32_t, UObject*, bool, void*) = decltype(StaticLoadObjectOG)(ImageBase + 0x14ad4a0);
+
+    auto ConvName = std::wstring(Name.begin(), Name.end());
+    T* Object = StaticFindObject<T>(ConvName);
+
+    if (!Object)
+        Object = (T*)StaticLoadObjectOG(T::StaticClass(), nullptr, ConvName.c_str(), nullptr, 0, nullptr, false, nullptr);
+
+    return Object;
+}
